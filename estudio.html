@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Estudio - Active Recall & Spaced Repetition</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body class="bg-gray-50 text-gray-800 font-sans min-h-screen flex flex-col justify-between">
+
+    <header class="bg-white shadow-sm py-4 px-6 flex justify-between items-center border-b border-gray-200">
+        <h1 class="text-xl font-bold text-indigo-600">Flashcards Oposición ATE</h1>
+        <span id="user-email" class="text-sm text-gray-500">Cargando usuario...</span>
+    </header>
+
+    <main class="flex-grow flex items-center justify-center p-4">
+        <div class="max-w-xl w-full bg-white rounded-2xl shadow-xl border border-gray-100 p-6 md:p-8 space-y-6 transition-all">
+            
+            <div class="flex justify-between items-center">
+                <span id="card-category" class="bg-indigo-50 text-indigo-700 text-xs font-semibold px-3 py-1 rounded-full uppercase tracking-wider">
+                    --
+                </span>
+                <span id="card-level" class="text-xs font-medium text-gray-400">
+                    Nivel de repaso: --
+                </span>
+            </div>
+
+            <div id="flashcard" class="min-h-[220px] flex flex-col justify-center items-center border-2 border-dashed border-gray-200 rounded-xl p-6 text-center cursor-pointer hover:bg-gray-50 transition">
+                <p id="card-question" class="text-lg md:text-xl font-medium text-gray-900">
+                    Identificando sesión de estudiante...
+                </p>
+                
+                <div id="answer-block" class="hidden mt-6 pt-6 border-t border-gray-100 w-full space-y-4">
+                    <p id="card-answer" class="text-base md:text-lg text-emerald-700 font-normal bg-emerald-50 p-4 rounded-lg border border-emerald-100"></p>
+                    <div id="card-extract" class="text-sm text-gray-500 italic bg-gray-50 p-3 rounded border border-gray-200 text-left"></div>
+                </div>
+            </div>
+
+            <button id="btn-reveal" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 px-4 rounded-xl shadow-md hover:shadow-lg transition flex justify-center items-center gap-2">
+                <span>Revelar Respuesta</span>
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+            </button>
+
+            <div id="feedback-block" class="hidden grid grid-cols-2 gap-4">
+                <button id="btn-fail" class="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold py-3 px-4 rounded-xl transition flex flex-col items-center">
+                    <span class="text-base">Mal / Olvidada</span>
+                    <span class="text-xs font-normal text-rose-500 mt-1">Repetir hoy (Nivel 0)</span>
+                </button>
+                <button id="btn-success" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-semibold py-3 px-4 rounded-xl transition flex flex-col items-center">
+                    <span class="text-base">¡La supe!</span>
+                    <span class="text-xs font-normal text-emerald-500 mt-1">Subir nivel de repaso</span>
+                </button>
+            </div>
+
+        </div>
+    </main>
+
+    <footer class="text-center py-4 text-xs text-gray-400 border-t border-gray-100 bg-white">
+        Algoritmo Spaced Repetition activo conectado a Supabase
+    </footer>
+
+    <script>
+        // 1. CONFIGURACIÓN DEL PROYECTO SUPABASE
+        const SUPABASE_URL = "https://usvjkqevfdxrdrusyole.supabase.co"; 
+        const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVzdmprcWV2ZmR4cmRydXN5b2xlIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODIwNzMwNjUsImV4cCI6MjA5NzY0OTA2NX0.gCDb73ShgYO1HJnHElyb3glVfjjaQABn7JpyFvGhUXo";
+        
+        // CORREGIDO: Reasignamos directamente a la variable global sin usar "const" para evitar conflictos
+        supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+        // Variables de estado
+        let currentUser = null;
+        let currentCard = null;
+        let pendingCards = [];
+
+        // Elementos del DOM
+        const userEmailEl = document.getElementById('user-email');
+        const cardCategoryEl = document.getElementById('card-category');
+        const cardLevelEl = document.getElementById('card-level');
+        const cardQuestionEl = document.getElementById('card-question');
+        const cardAnswerEl = document.getElementById('card-answer');
+        const cardExtractEl = document.getElementById('card-extract');
+        const answerBlock = document.getElementById('answer-block');
+        const btnReveal = document.getElementById('btn-reveal');
+        const feedbackBlock = document.getElementById('feedback-block');
+        const btnFail = document.getElementById('btn-fail');
+        const btnSuccess = document.getElementById('btn-success');
+        const flashcardEl = document.getElementById('flashcard');
+
+        // INITIALIZACIÓN DE SESIÓN SEGURA
+        async function inicializarEstudio() {
+            try {
+                // Comprobamos si hay una sesión guardada de forma local inmediatamente
+                const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+                
+                if (session && session.user) {
+                    procesarUsuarioActivo(session.user);
+                    return;
+                }
+
+                // Si la sesión tarda un milisegundo más en restaurarse, dejamos el escucha activo
+                supabase.auth.onAuthStateChange((event, dynamicSession) => {
+                    if (dynamicSession && dynamicSession.user) {
+                        procesarUsuarioActivo(dynamicSession.user);
+                    } else if (!dynamicSession && event === 'INITIAL_SESSION') {
+                        // Si termina de revisar y no hay nadie, redirige
+                        redireccionarAlLogin();
+                    }
+                });
+
+                // Respaldo de seguridad por si no hay respuesta de la red
+                setTimeout(() => {
+                    if (!currentUser) {
+                        redireccionarAlLogin();
+                    }
+                }, 2500);
+
+            } catch (err) {
+                console.error("Error comprobando sesión:", err);
+                redireccionarAlLogin();
+            }
+        }
+
+        function procesarUsuarioActivo(user) {
+            if (currentUser) return; // Previene doble carga
+            currentUser = user;
+            userEmailEl.textContent = user.email;
+            loadQueue();
+        }
+
+        function redireccionarAlLogin() {
+            userEmailEl.textContent = "No autenticado";
+            cardQuestionEl.textContent = "No se detecta sesión de estudiante. Redirigiendo...";
+            setTimeout(() => {
+                window.location.href = "login.html";
+            }, 1200);
+        }
+
+        // CARGA DEL ALGORITMO Y BANCO DE TRABAJO
+        async function loadQueue() {
+            try {
+                cardQuestionEl.textContent = "Buscando tarjetas asignadas a tu temario...";
+
+                // Descarga preguntas globales
+                const { data: preguntas, error: errPreguntas } = await supabase
+                    .from('preguntas')
+                    .select('id, categoria, pregunta, respuesta_correcta, extracto');
+
+                if (errPreguntas) throw errPreguntas;
+
+                // Descarga progresos individuales
+                const { data: progresos, error: errProgresos } = await supabase
+                    .from('progreso_usuario')
+                    .select('pregunta_id, nivel_repaso, proximo_repaso')
+                    .eq('user_id', currentUser.id);
+
+                if (errProgresos) throw errProgresos;
+
+                const progresoMap = {};
+                if (progresos) {
+                    progresos.forEach(p => {
+                        progresoMap[p.pregunta_id] = p;
+                    });
+                }
+
+                const ahora = new Date();
+
+                // Filtrado por fecha e historial
+                pendingCards = preguntas.filter(p => {
+                    const progreso = progresoMap[p.id];
+                    if (!progreso) return true; // Nueva pregunta, va a la cola
+                    const fechaRepaso = new Date(progreso.proximo_repaso);
+                    return fechaRepaso <= ahora; // Pregunta vencida, va a la cola
+                });
+
+                // Mezclamos
+                pendingCards.sort(() => Math.random() - 0.5);
+                renderNextCard();
+
+            } catch (error) {
+                console.error("Error cargando base de datos:", error);
+                cardQuestionEl.innerHTML = `<span class="text-rose-600 font-semibold">Error al conectar con las tablas.</span><br><small class="text-gray-400">${error.message}</small>`;
+            }
+        }
+
+        function renderNextCard() {
+            answerBlock.classList.add('hidden');
+            feedbackBlock.classList.add('hidden');
+            btnReveal.classList.remove('hidden');
+
+            if (!pendingCards || pendingCards.length === 0) {
+                cardCategoryEl.textContent = "¡Completado!";
+                cardLevelEl.textContent = "";
+                cardQuestionEl.innerHTML = "🎉 ¡Magnífico! Has repasado todo lo que tenías pendiente por hoy. Vuelve más adelante.";
+                btnReveal.classList.add('hidden');
+                currentCard = null;
+                return;
+            }
+
+            currentCard = pendingCards[0];
+            cardCategoryEl.textContent = currentCard.categoria || "General";
+            cardLevelEl.textContent = "Nivel de repaso: Pendiente"; 
+            cardQuestionEl.textContent = currentCard.pregunta;
+            cardAnswerEl.textContent = currentCard.respuesta_correcta;
+            
+            if (currentCard.extracto) {
+                cardExtractEl.innerHTML = currentCard.extracto;
+                cardExtractEl.classList.remove('hidden');
+            } else {
+                cardExtractEl.classList.add('hidden');
+            }
+        }
+
+        btnReveal.addEventListener('click', revealAnswer);
+        flashcardEl.addEventListener('click', () => {
+            if (answerBlock.classList.contains('hidden') && currentCard) {
+                revealAnswer();
+            }
+        });
+
+        function revealAnswer() {
+            answerBlock.classList.remove('hidden');
+            btnReveal.classList.add('hidden');
+            feedbackBlock.classList.remove('hidden');
+        }
+
+        btnFail.addEventListener('click', () => saveProgress(false));
+        btnSuccess.addEventListener('click', () => saveProgress(true));
+
+        async function saveProgress(isSuccess) {
+            if (!currentCard || !currentUser) return;
+
+            try {
+                const { data: registroPrevio } = await supabase
+                    .from('progreso_usuario')
+                    .select('id, nivel_repaso')
+                    .eq('user_id', currentUser.id)
+                    .eq('pregunta_id', currentCard.id)
+                    .maybeSingle();
+
+                let nuevoNivel = 0;
+                let diasEspera = 0;
+
+                if (isSuccess) {
+                    const nivelActual = registroPrevio ? registroPrevio.nivel_repaso : 0;
+                    nuevoNivel = nivelActual + 1;
+                    diasEspera = Math.pow(2, nuevoNivel) - 1;
+                } else {
+                    nuevoNivel = 0;
+                    diasEspera = 0;
+                }
+
+                const proximoRepasoFecha = new Date();
+                proximoRepasoFecha.setDate(proximoRepasoFecha.getDate() + diasEspera);
+
+                if (registroPrevio) {
+                    await supabase
+                        .from('progreso_usuario')
+                        .update({ 
+                            nivel_repaso: nuevoNivel, 
+                            proximo_repaso: proximoRepasoFecha.toISOString() 
+                        })
+                        .eq('id', registroPrevio.id);
+                } else {
+                    await supabase
+                        .from('progreso_usuario')
+                        .insert([{
+                            user_id: currentUser.id,
+                            pregunta_id: currentCard.id,
+                            nivel_repaso: nuevoNivel,
+                            proximo_repaso: proximoRepasoFecha.toISOString()
+                        }]);
+                }
+
+                pendingCards.shift();
+                renderNextCard();
+
+            } catch (error) {
+                console.error("Error al guardar progreso:", error);
+                alert("Hubo un percance al registrar tu respuesta.");
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', inicializarEstudio);
+    </script>
+</body>
+</html>
